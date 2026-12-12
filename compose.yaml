@@ -1,0 +1,42 @@
+name: ai-personal-finance
+
+services:
+  db:
+    image: postgres:17.12-alpine3.24@sha256:df4939fd88f9ee26401fafed5288c170bd5898da6bf640aa904192aed8f18c1c
+    environment:
+      POSTGRES_DB: finance
+      POSTGRES_USER: finance
+      POSTGRES_PASSWORD: local-demo-password
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "finance", "-d", "finance"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  backend:
+    image: ai-personal-finance-backend:task-007.1
+    build: ./backend
+    pull_policy: build
+    environment:
+      APP_VERSION: v1
+      DATABASE_URL: postgres://finance:local-demo-password@db:5432/finance?sslmode=disable
+    # TASK-007.1: TASK-008 adds the db-init completion dependency.
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    image: ai-personal-finance-frontend:task-007.1
+    build: ./frontend
+    pull_policy: build
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:80"
+
+volumes:
+  postgres-data:
+    name: ai-personal-finance-postgres-data
