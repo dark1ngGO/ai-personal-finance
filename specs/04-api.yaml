@@ -1,0 +1,1934 @@
+# Материал подготовлен AI.
+---
+openapi: 3.0.4
+info:
+  title: Personal Finance Manager
+  version: v1
+  description: >-
+    Контракт v1. Материал подготовлен AI. Денежные значения передаются строками
+    копеек. 400 означает ошибку синтаксиса, 422 — ошибку значения, 404 — отсутствие или недоступность ресурса, 409 — конфликт состояния. Технические лимиты согласованы. Даты и месяцы
+    календарные, год 0001–9999. Неуказанное поле PATCH сохраняет прежнее значение.
+    Узлы списков, формы и месячные отчёты ограничены владельцем сессии.
+    Пагинация начинается с 1, страница за пределом выдачи содержит пустой items.
+    Ошибки архивирования и изменения подтверждённого участника имеют код CONFLICT,
+    расхождение выписки имеет код IMPORT_CONFLICT. Login требует Origin http://localhost:8080. Защищённые GET требуют
+    действительной сессии. Все защищённые изменения, включая logout, требуют
+    действительной сессии, Origin http://localhost:8080 и действительного
+    X-CSRF-Token. При действительной сессии отсутствие или недопустимое значение
+    Origin или токена дают 403 без изменения данных. Origin в Swagger UI
+    автоматически передаёт браузер. Пример CSRF-токена условный, клиент передаёт полученный при входе или
+    чтении текущей сессии токен. Cookies браузер отправляет с того же origin.
+servers:
+- url: http://localhost:8080
+security:
+- SessionCookie: []
+paths:
+  "/api/health":
+    get:
+      operationId: getHealth
+      summary: Готовность backend
+      description: Проверяет доступность БД.
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Health"
+              example:
+                status: ready
+                version: v1
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '503':
+          "$ref": "#/components/responses/Unavailable"
+      security: []
+  "/api/v1/auth/login":
+    post:
+      operationId: login
+      summary: Вход
+      description: Требует Origin http://localhost:8080, отсутствие или несовпадение даёт 403. Возвращает сессию и CSRF-токен.
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Session"
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+              description: session_id с Path=/, HttpOnly, SameSite=Lax и Secure при HTTPS. При выходе удаляется.
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '413':
+          "$ref": "#/components/responses/TooLarge"
+        '415':
+          "$ref": "#/components/responses/UnsupportedMedia"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '429':
+          "$ref": "#/components/responses/RateLimited"
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Login"
+            example:
+              email: demo@example.com
+              password: Demo12345!
+  "/api/v1/auth/session":
+    get:
+      operationId: getSession
+      summary: Текущая сессия
+      description: Восстанавливает вход при открытии приложения.
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Session"
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+  "/api/v1/auth/logout":
+    post:
+      operationId: logout
+      summary: Выход
+      description: Отзывает текущую сессию и очищает cookie.
+      responses:
+        '204':
+          description: Действие выполнено.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+              description: session_id с Path=/, HttpOnly, SameSite=Lax и Secure при HTTPS. При выходе удаляется.
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 43
+          maxLength: 43
+  "/api/v1/accounts":
+    get:
+      operationId: listAccounts
+      summary: Счета
+      description: Порядок по имени и id по возрастанию. Без фильтра включает архив.
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Accounts"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          default: 1
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      - name: archived
+        in: query
+        required: false
+        schema:
+          type: boolean
+    post:
+      operationId: createAccount
+      summary: Создание
+      description: Имя после удаления внешних пробелов непустое.
+      responses:
+        '201':
+          description: Создано.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Account"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '413':
+          "$ref": "#/components/responses/TooLarge"
+        '415':
+          "$ref": "#/components/responses/UnsupportedMedia"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 43
+          maxLength: 43
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/AccountCreate"
+  "/api/v1/accounts/{id}":
+    patch:
+      operationId: updateAccount
+      summary: Редактирование и архивирование
+      description: Имя можно изменить. archived=true архивирует, история сохраняется.
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Account"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '413':
+          "$ref": "#/components/responses/TooLarge"
+        '415':
+          "$ref": "#/components/responses/UnsupportedMedia"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 43
+          maxLength: 43
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/AccountPatch"
+  "/api/v1/categories":
+    get:
+      operationId: listCategories
+      summary: Категории
+      description: Порядок по имени и id по возрастанию. Без фильтра включает архив.
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Categories"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          default: 1
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      - name: archived
+        in: query
+        required: false
+        schema:
+          type: boolean
+    post:
+      operationId: createCategory
+      summary: Создание
+      description: Имя после удаления внешних пробелов непустое.
+      responses:
+        '201':
+          description: Создано.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Category"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '413':
+          "$ref": "#/components/responses/TooLarge"
+        '415':
+          "$ref": "#/components/responses/UnsupportedMedia"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 43
+          maxLength: 43
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CategoryCreate"
+  "/api/v1/categories/{id}":
+    patch:
+      operationId: updateCategory
+      summary: Редактирование и архивирование
+      description: Имя можно изменить. archived=true архивирует, история сохраняется.
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Category"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '413':
+          "$ref": "#/components/responses/TooLarge"
+        '415':
+          "$ref": "#/components/responses/UnsupportedMedia"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 43
+          maxLength: 43
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CategoryPatch"
+  "/api/v1/transactions":
+    get:
+      operationId: listTransactions
+      summary: Операции
+      description: Включительные фильтры. Перевёрнутый диапазон и сочетание category_id с uncategorized=true дают 422. Сортировка по дате и id по убыванию. Скрыты удалённые операции.
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Transactions"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          default: 1
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      - name: date_from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+          pattern: '^(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+          description: Существующая календарная дата YYYY-MM-DD, год 0001–9999, год 0000 запрещён.
+          example: '2026-09-10'
+      - name: date_to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+          pattern: '^(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+          description: Существующая календарная дата YYYY-MM-DD, год 0001–9999, год 0000 запрещён.
+          example: '2026-09-10'
+      - name: account_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+      - name: category_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+      - name: uncategorized
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: kind
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - income
+          - expense
+    post:
+      operationId: createTransaction
+      summary: Ручная операция
+      description: Счёт и новая категория должны быть активны. Категория соответствует знаку.
+      responses:
+        '201':
+          description: Создано.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Transaction"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '413':
+          "$ref": "#/components/responses/TooLarge"
+        '415':
+          "$ref": "#/components/responses/UnsupportedMedia"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 43
+          maxLength: 43
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/TransactionCreate"
+            example:
+              account_id: 11111111-1111-4111-8111-111111111111
+              operation_date: '2026-09-10'
+              amount_minor: "-18000"
+              description: Кофе
+  "/api/v1/transactions/{id}":
+    patch:
+      operationId: updateTransaction
+      summary: Редактирование операции
+      description: У банковской операции допускаются только category_id и note. Для существенного изменения подтверждённого участника сначала отменить связь. null снимает категорию или заметку.
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Transaction"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '413':
+          "$ref": "#/components/responses/TooLarge"
+        '415':
+          "$ref": "#/components/responses/UnsupportedMedia"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 43
+          maxLength: 43
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/TransactionPatch"
+    delete:
+      operationId: deleteTransaction
+      summary: Удаление операции
+      description: Ручная удаляется физически, банковская мягко. Подтверждённая связь блокирует удаление.
+      responses:
+        '204':
+          description: Действие выполнено.
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 43
+          maxLength: 43
+  "/api/v1/imports":
+    post:
+      operationId: importCsv
+      summary: Импорт CSV
+      description: Подтверждённый включительный период до 366 дней. Multipart до 11 МиБ, CSV до 10 МиБ включительно. Превышение в Nginx или backend даёт 413 JSON. CRLF в декодированном описании заменяется на LF до проверки 512 байт, группировки, хранения и сравнения. NUL запрещён, остальные байты сохраняются. Атомарная строгая сверка. Ошибка строки сообщает номер CSV-записи, считая заголовок первой.
+      responses:
+        '201':
+          description: Создано.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ImportResult"
+              example:
+                id: 11111111-1111-4111-8111-111111111111
+                added_count: 1
+                known_count: 0
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '413':
+          "$ref": "#/components/responses/TooLarge"
+        '415':
+          "$ref": "#/components/responses/UnsupportedMedia"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          description: IMPORT_CONFLICT при расхождении покрытия с конфликтной датой в details. CONFLICT при архивировании счёта без конфликтной даты.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              examples:
+                statementMismatch:
+                  value:
+                    code: IMPORT_CONFLICT
+                    message: Расхождение покрытия.
+                    details:
+                    - date: '2026-09-10'
+                      message: Мультимножества строк не совпадают.
+                archivedAccount:
+                  value:
+                    code: CONFLICT
+                    message: Выбранный счёт архивирован.
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 43
+          maxLength: 43
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              "$ref": "#/components/schemas/ImportRequest"
+            example:
+              account_id: 11111111-1111-4111-8111-111111111111
+              period_start: '2026-09-10'
+              period_end: '2026-09-11'
+              complete: true
+              file: |-
+                date;amount;description
+                2026-09-10;-180.00;Кофе
+  "/api/v1/transfers/candidates":
+    get:
+      operationId: listTransferCandidates
+      summary: Кандидаты
+      description: Сортировка по разнице дат, debit_id и credit_id по возрастанию. Все допустимые варианты доступны через пагинацию.
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Candidates"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          default: 1
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+  "/api/v1/transfers":
+    get:
+      operationId: listTransfers
+      summary: Подтверждённые переводы
+      description: Сортировка по времени создания и id по убыванию.
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Transfers"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          default: 1
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+    post:
+      operationId: confirmTransfer
+      summary: Подтвердить перевод
+      description: Атомарная повторная проверка после блокировок и подтверждение. Для доступных участников устаревшая пара даёт 409, для отсутствующего или недоступного участника 404.
+      responses:
+        '201':
+          description: Создано.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Transfer"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '413':
+          "$ref": "#/components/responses/TooLarge"
+        '415':
+          "$ref": "#/components/responses/UnsupportedMedia"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 43
+          maxLength: 43
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/PairRequest"
+            example:
+              debit_id: 11111111-1111-4111-8111-111111111111
+              credit_id: 22222222-2222-4222-8222-222222222222
+  "/api/v1/transfers/rejections":
+    post:
+      operationId: rejectTransfer
+      summary: Отклонить пару
+      description: Атомарно сохраняет отклонение актуального кандидата. Для доступных участников устаревшая пара даёт 409, для отсутствующего или недоступного участника 404.
+      responses:
+        '204':
+          description: Действие выполнено.
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '413':
+          "$ref": "#/components/responses/TooLarge"
+        '415':
+          "$ref": "#/components/responses/UnsupportedMedia"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 43
+          maxLength: 43
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/PairRequest"
+            example:
+              debit_id: 11111111-1111-4111-8111-111111111111
+              credit_id: 22222222-2222-4222-8222-222222222222
+  "/api/v1/transfers/{id}":
+    delete:
+      operationId: cancelTransfer
+      summary: Отменить перевод
+      description: Убирает связь и возвращает операции в обычный учёт и поиск кандидатов, если пара удовлетворяет условиям.
+      responses:
+        '204':
+          description: Действие выполнено.
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 43
+          maxLength: 43
+  "/api/v1/budgets":
+    get:
+      operationId: listBudgets
+      summary: Бюджеты
+      description: Список месяца по id по возрастанию, включая бюджеты архивированных категорий.
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Budgets"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          default: 1
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      - name: month
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: '^(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-(0[1-9]|1[0-2])$'
+          example: 2026-09
+    post:
+      operationId: createBudget
+      summary: Создать бюджет
+      description: Категория активна и относится к расходам.
+      responses:
+        '201':
+          description: Создано.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Budget"
+              example:
+                id: 11111111-1111-4111-8111-111111111111
+                month: '2026-09'
+                category_id: 22222222-2222-4222-8222-222222222222
+                limit_minor: '40000'
+                spent_minor: '18000'
+                remaining_minor: '22000'
+                exceeded: false
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '413':
+          "$ref": "#/components/responses/TooLarge"
+        '415':
+          "$ref": "#/components/responses/UnsupportedMedia"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 43
+          maxLength: 43
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/BudgetCreate"
+            example:
+              month: 2026-09
+              category_id: 11111111-1111-4111-8111-111111111111
+              limit_minor: '40000'
+  "/api/v1/budgets/{id}":
+    patch:
+      operationId: updateBudget
+      summary: Изменить лимит
+      description: Меняет только лимит выбранного бюджета.
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Budget"
+              example:
+                id: 11111111-1111-4111-8111-111111111111
+                month: '2026-09'
+                category_id: 22222222-2222-4222-8222-222222222222
+                limit_minor: '40000'
+                spent_minor: '18000'
+                remaining_minor: '22000'
+                exceeded: false
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '413':
+          "$ref": "#/components/responses/TooLarge"
+        '415':
+          "$ref": "#/components/responses/UnsupportedMedia"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 43
+          maxLength: 43
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/BudgetPatch"
+    delete:
+      operationId: deleteBudget
+      summary: Удалить бюджет
+      description: Удаляет только бюджет.
+      responses:
+        '204':
+          description: Действие выполнено.
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 43
+          maxLength: 43
+  "/api/v1/reports/monthly":
+    get:
+      operationId: getMonthlyReport
+      summary: Месячный отчёт
+      description: Исключает подтверждённые переводы и удалённые операции. Расходы положительны. Пустой месяц даёт нули и пустые разбивки.
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/MonthlyReport"
+              example:
+                month: 2026-09
+                income_minor: '0'
+                expense_minor: '18000'
+                net_minor: "-18000"
+                income_by_category: []
+                expense_by_category:
+                - category_id: 
+                  category_name: 
+                  amount_minor: '18000'
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '500':
+          "$ref": "#/components/responses/Internal"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '422':
+          "$ref": "#/components/responses/Invalid"
+      parameters:
+      - name: month
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: '^(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-(0[1-9]|1[0-2])$'
+          example: 2026-09
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      name: session_id
+      in: cookie
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          example: IMPORT_CONFLICT
+        message:
+          type: string
+          example: Выписка расходится с сохранёнными данными.
+        details:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              field:
+                type: string
+                example: file
+              record:
+                type: integer
+                minimum: 1
+              date:
+                type: string
+                format: date
+                pattern: '^(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+                description: Существующая календарная дата YYYY-MM-DD, год 0001–9999, год 0000 запрещён.
+                example: '2026-09-10'
+              message:
+                type: string
+            required:
+            - message
+      required:
+      - code
+      - message
+    Login:
+      type: object
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          example: demo@example.com
+        password:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 256
+          example: Demo12345!
+      required:
+      - email
+      - password
+    Session:
+      type: object
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          example: demo@example.com
+        csrf_token:
+          type: string
+          minLength: 43
+          maxLength: 43
+          example: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+        expires_at:
+          type: string
+          format: date-time
+          example: '2026-09-11T12:00:00Z'
+      required:
+      - email
+      - csrf_token
+      - expires_at
+    Health:
+      type: object
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+          - ready
+        version:
+          type: string
+          example: v1
+      required:
+      - status
+      - version
+    AccountCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          example: Продукты
+        opening_balance_minor:
+          type: string
+          pattern: "^(0|-?([1-9][0-9]{0,13}|100000000000000))$"
+          example: '18000'
+      required:
+      - name
+      - opening_balance_minor
+    AccountPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          example: Продукты
+        archived:
+          type: boolean
+          enum:
+          - true
+      minProperties: 1
+    Account:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          example: Продукты
+        currency:
+          type: string
+          enum:
+          - RUB
+        opening_balance_minor:
+          type: string
+          pattern: "^(0|-?([1-9][0-9]{0,13}|100000000000000))$"
+          example: '18000'
+        balance_minor:
+          type: string
+          pattern: "^(0|-?[1-9][0-9]*)$"
+          description: Целые копейки десятичной строкой. Агрегаты могут выходить за диапазон int64.
+          example: '18000'
+        archived:
+          type: boolean
+      required:
+      - id
+      - name
+      - currency
+      - opening_balance_minor
+      - balance_minor
+      - archived
+    CategoryCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          example: Продукты
+        kind:
+          type: string
+          enum:
+          - income
+          - expense
+      required:
+      - name
+      - kind
+    CategoryPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          example: Продукты
+        archived:
+          type: boolean
+          enum:
+          - true
+      minProperties: 1
+    Category:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          example: Продукты
+        kind:
+          type: string
+          enum:
+          - income
+          - expense
+        archived:
+          type: boolean
+      required:
+      - id
+      - name
+      - kind
+      - archived
+    TransactionCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        account_id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+        operation_date:
+          type: string
+          format: date
+          pattern: '^(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+          description: Существующая календарная дата YYYY-MM-DD, год 0001–9999, год 0000 запрещён.
+          example: '2026-09-10'
+        amount_minor:
+          type: string
+          pattern: "^-?([1-9][0-9]{0,13}|100000000000000)$"
+          example: "-18000"
+        description:
+          type: string
+          maxLength: 512
+          description: До 512 байт UTF-8. NUL запрещён.
+          example: Кофе
+        category_id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+          nullable: true
+        note:
+          type: string
+          maxLength: 2000
+          example: Рабочая поездка
+          nullable: true
+      required:
+      - account_id
+      - operation_date
+      - amount_minor
+      - description
+    TransactionPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        account_id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+        operation_date:
+          type: string
+          format: date
+          pattern: '^(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+          description: Существующая календарная дата YYYY-MM-DD, год 0001–9999, год 0000 запрещён.
+          example: '2026-09-10'
+        amount_minor:
+          type: string
+          pattern: "^-?([1-9][0-9]{0,13}|100000000000000)$"
+          example: "-18000"
+        description:
+          type: string
+          maxLength: 512
+          description: До 512 байт UTF-8. NUL запрещён.
+          example: Кофе
+        category_id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+          nullable: true
+        note:
+          type: string
+          maxLength: 2000
+          example: Рабочая поездка
+          nullable: true
+      minProperties: 1
+    Transaction:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+        source:
+          type: string
+          enum:
+          - manual
+          - bank
+        account_id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+        operation_date:
+          type: string
+          format: date
+          pattern: '^(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+          description: Существующая календарная дата YYYY-MM-DD, год 0001–9999, год 0000 запрещён.
+          example: '2026-09-10'
+        amount_minor:
+          type: string
+          pattern: "^-?([1-9][0-9]{0,13}|100000000000000)$"
+          example: "-18000"
+        description:
+          type: string
+          maxLength: 512
+          description: До 512 байт UTF-8. NUL запрещён.
+          example: Кофе
+        category_id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+          nullable: true
+        note:
+          type: string
+          maxLength: 2000
+          example: Рабочая поездка
+          nullable: true
+      required:
+      - id
+      - source
+      - account_id
+      - operation_date
+      - amount_minor
+      - description
+      - category_id
+      - note
+    ImportRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        account_id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+        period_start:
+          type: string
+          format: date
+          pattern: '^(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+          description: Существующая календарная дата YYYY-MM-DD, год 0001–9999, год 0000 запрещён.
+          example: '2026-09-10'
+        period_end:
+          type: string
+          format: date
+          pattern: '^(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+          description: Существующая календарная дата YYYY-MM-DD, год 0001–9999, год 0000 запрещён.
+          example: '2026-09-10'
+        complete:
+          type: boolean
+          enum:
+          - true
+        file:
+          type: string
+          format: binary
+          maxLength: 10485760
+          description: UTF-8 CSV, максимум 10 МиБ и 50 000 записей. В декодированном банковском описании CRLF заменяется на LF до проверки лимита 512 байт UTF-8. NUL запрещён.
+      required:
+      - account_id
+      - period_start
+      - period_end
+      - complete
+      - file
+    ImportResult:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+        added_count:
+          type: integer
+          minimum: 0
+          maximum: 50000
+        known_count:
+          type: integer
+          minimum: 0
+          maximum: 50000
+      required:
+      - id
+      - added_count
+      - known_count
+    PairRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        debit_id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+        credit_id:
+          type: string
+          format: uuid
+          example: 22222222-2222-4222-8222-222222222222
+      required:
+      - debit_id
+      - credit_id
+    TransferPair:
+      type: object
+      additionalProperties: false
+      properties:
+        debit:
+          "$ref": "#/components/schemas/Transaction"
+        credit:
+          "$ref": "#/components/schemas/Transaction"
+        day_distance:
+          type: integer
+          minimum: 0
+          maximum: 3
+      required:
+      - debit
+      - credit
+      - day_distance
+    Transfer:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+        pair:
+          "$ref": "#/components/schemas/TransferPair"
+      required:
+      - id
+      - pair
+    BudgetCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        month:
+          type: string
+          pattern: '^(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-(0[1-9]|1[0-2])$'
+          example: 2026-09
+        category_id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+        limit_minor:
+          type: string
+          pattern: "^(0|[1-9][0-9]{0,13}|100000000000000)$"
+          example: '40000'
+      required:
+      - month
+      - category_id
+      - limit_minor
+    BudgetPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        limit_minor:
+          type: string
+          pattern: "^(0|[1-9][0-9]{0,13}|100000000000000)$"
+          example: '40000'
+      required:
+      - limit_minor
+    Budget:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+        month:
+          type: string
+          pattern: '^(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-(0[1-9]|1[0-2])$'
+          example: 2026-09
+        category_id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+        limit_minor:
+          type: string
+          pattern: "^(0|[1-9][0-9]{0,13}|100000000000000)$"
+          example: '40000'
+        spent_minor:
+          type: string
+          pattern: "^(0|-?[1-9][0-9]*)$"
+          description: Целые копейки десятичной строкой. Агрегаты могут выходить за диапазон int64.
+          example: '18000'
+        remaining_minor:
+          type: string
+          pattern: "^(0|-?[1-9][0-9]*)$"
+          description: Целые копейки десятичной строкой. Агрегаты могут выходить за диапазон int64.
+          example: '22000'
+        exceeded:
+          type: boolean
+          example: false
+      required:
+      - id
+      - month
+      - category_id
+      - limit_minor
+      - spent_minor
+      - remaining_minor
+      - exceeded
+    CategoryTotal:
+      type: object
+      additionalProperties: false
+      properties:
+        category_id:
+          type: string
+          format: uuid
+          example: 11111111-1111-4111-8111-111111111111
+          nullable: true
+        category_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          example: Продукты
+          nullable: true
+        amount_minor:
+          type: string
+          pattern: "^(0|-?[1-9][0-9]*)$"
+          description: Целые копейки десятичной строкой. Агрегаты могут выходить за диапазон int64.
+          example: '18000'
+      required:
+      - category_id
+      - category_name
+      - amount_minor
+    MonthlyReport:
+      type: object
+      additionalProperties: false
+      properties:
+        month:
+          type: string
+          pattern: '^(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-(0[1-9]|1[0-2])$'
+          example: 2026-09
+        income_minor:
+          type: string
+          pattern: "^(0|-?[1-9][0-9]*)$"
+          description: Целые копейки десятичной строкой. Агрегаты могут выходить за диапазон int64.
+          example: '18000'
+        expense_minor:
+          type: string
+          pattern: "^(0|-?[1-9][0-9]*)$"
+          description: Целые копейки десятичной строкой. Агрегаты могут выходить за диапазон int64.
+          example: '18000'
+        net_minor:
+          type: string
+          pattern: "^(0|-?[1-9][0-9]*)$"
+          description: Целые копейки десятичной строкой. Агрегаты могут выходить за диапазон int64.
+          example: '18000'
+        income_by_category:
+          type: array
+          items:
+            "$ref": "#/components/schemas/CategoryTotal"
+        expense_by_category:
+          type: array
+          items:
+            "$ref": "#/components/schemas/CategoryTotal"
+      required:
+      - month
+      - income_minor
+      - expense_minor
+      - net_minor
+      - income_by_category
+      - expense_by_category
+    Accounts:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Account"
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        has_more:
+          type: boolean
+      required:
+      - items
+      - page
+      - page_size
+      - has_more
+    Categories:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Category"
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        has_more:
+          type: boolean
+      required:
+      - items
+      - page
+      - page_size
+      - has_more
+    Transactions:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Transaction"
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        has_more:
+          type: boolean
+      required:
+      - items
+      - page
+      - page_size
+      - has_more
+    Candidates:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/TransferPair"
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        has_more:
+          type: boolean
+      required:
+      - items
+      - page
+      - page_size
+      - has_more
+    Transfers:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Transfer"
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        has_more:
+          type: boolean
+      required:
+      - items
+      - page
+      - page_size
+      - has_more
+    Budgets:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Budget"
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        has_more:
+          type: boolean
+      required:
+      - items
+      - page
+      - page_size
+      - has_more
+  responses:
+    BadRequest:
+      description: Синтаксически некорректный запрос, включая неверную форму UUID.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: BAD_REQUEST
+            message: Синтаксически некорректный запрос, включая неверную форму UUID.
+    Unauthorized:
+      description: Сессия отсутствует или истекла, либо неверные данные входа.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: UNAUTHORIZED
+            message: Сессия отсутствует или истекла, либо неверные данные входа.
+    Forbidden:
+      description: Origin или CSRF-токен отсутствует или недопустим.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: FORBIDDEN
+            message: Origin или CSRF-токен отсутствует или недопустим.
+    NotFound:
+      description: Ресурс отсутствует или недоступен. Ответ одинаков для отсутствующего и чужого UUID.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: NOT_FOUND
+            message: Ресурс отсутствует или недоступен. Ответ одинаков для отсутствующего и чужого UUID.
+    Conflict:
+      description: Конфликт покрытия, состояния или уникальности.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: CONFLICT
+            message: Конфликт покрытия, состояния или уникальности.
+    TooLarge:
+      description: Превышен размер файла или тела. Для импорта ответ Nginx и backend использует этот JSON-контракт.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: PAYLOAD_TOO_LARGE
+            message: Превышен размер файла или тела. Для импорта ответ Nginx и backend использует этот JSON-контракт.
+    UnsupportedMedia:
+      description: Неподдерживаемый Content-Type.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: UNSUPPORTED_MEDIA_TYPE
+            message: Неподдерживаемый Content-Type.
+    Invalid:
+      description: Корректный синтаксис запроса с недопустимым значением, сочетанием или диапазоном.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: VALIDATION_ERROR
+            message: Корректный синтаксис запроса с недопустимым значением, сочетанием или диапазоном.
+    RateLimited:
+      description: Слишком много попыток входа.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: RATE_LIMITED
+            message: Слишком много попыток входа.
+      headers:
+        Retry-After:
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+          description: Секунды до следующей попытки.
+    Internal:
+      description: Внутренняя ошибка.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: INTERNAL_ERROR
+            message: Внутренняя ошибка.
+    Unavailable:
+      description: Backend ещё не готов.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: NOT_READY
+            message: Backend ещё не готов.
