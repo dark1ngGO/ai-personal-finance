@@ -19,5 +19,3 @@ export async function fetchBackendVersion(signal: AbortSignal): Promise<string> 
 
   return health.version
 }
-
-const ciExperimentUnused = 1
