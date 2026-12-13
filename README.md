@@ -85,7 +85,51 @@ date;amount;description
 
 ## Запуск автоматических проверок
 
-По [матрице приёмки](specs/08-acceptance-criteria.md) запланированы тесты Go, интеграционные проверки на PostgreSQL, Vitest, браузерные сценарии Playwright, валидация OpenAPI и линтеры. Предусмотрен запуск через GitHub Actions. Команды для локальных проверок появятся вместе с реализацией. Проверки приложения имеют статус NOT VERIFIED.
+Локальные проверки каркаса работают с GNU Make 3.81+, Bash 3.2+, Git, Go 1.27.4 или новее в серии 1.27, Node.js 24.15.0 или новее в серии 24 и npm 11. Docker нужен для запуска приложения. Unit-тесты работают без Compose.
+
+Установите официальный golangci-lint 2.16.0 в каталог из `PATH`. Скачайте архив для своей платформы и опубликованный файл контрольных сумм. [Релиз и файлы](https://github.com/golangci/golangci-lint/releases/tag/v2.16.0)
+
+```sh
+# Для Linux AMD64 используйте platform=linux-amd64.
+platform=darwin-arm64
+version=2.16.0
+archive="golangci-lint-$version-$platform.tar.gz"
+checksums="golangci-lint-$version-checksums.txt"
+release="https://github.com/golangci/golangci-lint/releases/download/v$version"
+(
+  set -eu
+  tmp=$(mktemp -d)
+  trap 'rm -rf -- "$tmp"' EXIT
+  cd "$tmp"
+  curl -fsSLO "$release/$archive"
+  curl -fsSLO "$release/$checksums"
+  awk -v file="$archive" '$2 == file { print; found=1 } END { if (!found) exit 1 }' "$checksums" > SHA256SUM
+  shasum -a 256 -c SHA256SUM
+  tar -xzf "$archive"
+  mkdir -p "$HOME/.local/bin"
+  install -m 755 "golangci-lint-$version-$platform/golangci-lint" "$HOME/.local/bin/golangci-lint"
+)
+export PATH="$HOME/.local/bin:$PATH"
+golangci-lint version --short
+```
+
+Запустите `make setup-dev` из корня проекта. Сценарий скачивает Go-модули, устанавливает npm-зависимости из lock-файла и включает `.githooks` в локальной конфигурации Git после успешной подготовки. При конфликте с существующим hook или настройкой `core.hooksPath` сценарий завершится с диагностикой. Каталог с golangci-lint должен быть в `PATH` процесса Git, в том числе при коммите из IDE.
+
+| Команда | Действие |
+|---|---|
+| `make test` | Go и Vitest |
+| `make lint` | gofmt, go vet, golangci-lint, ESLint, Prettier и TypeScript |
+| `make format` | Явная запись форматирования Go и frontend |
+| `make verify` | Линтеры, тесты и production-сборка во временный каталог |
+| `make up`, `make down`, `make logs` | Запуск, остановка с сохранением тома и просмотр логов Compose |
+
+Hook проверяет пробельные ошибки всего staged diff. Для `backend/`, `frontend/`, `scripts/`, `.githooks/`, `Makefile`, `.gitignore` и файлов Go workspace hook сверяет рабочее дерево с индексом и обнаруживает untracked-входы, включая игнорируемые. Из проверки untracked исключены `frontend/node_modules/`, `frontend/dist/` и `frontend/coverage/`. Путь `backend/server` допустим как обычный файл сборки. Каталог с исходниками или символическая ссылка на этом пути проверяются как локальные входы. Локальная unstaged-правка `REPORT.md` лежит вне проверяемых путей. Если проверяемый файл расходится с индексом, проверьте diff и добавьте в индекс нужную версию. Hook также отклоняет флаги `assume-unchanged` и `skip-worktree` на проверяемых файлах.
+
+После изменения `frontend/package.json` или `frontend/package-lock.json` повторите `make setup-dev`. Проверки сверяют отпечаток манифестов и установленного npm-lock с состоянием после настройки и проверяют дерево через `npm ls`. Отпечаток не удостоверяет содержимое каждого файла внутри пакета. Для восстановления пакетов выполните штатную настройку повторно.
+
+Vitest ищет unit-тесты в `frontend/src/`. Режимы `make test`, `make lint` и `make verify` запускают frontend-проверки из временной копии без `dist/` и `coverage/`. Проверки используют установленные `node_modules` и могут записывать штатные кэши. Временная копия ограничивает обычное разрешение относительных путей. Абсолютные пути, символические ссылки, внешние конфигурации и переменные окружения могут давать доступ к файлам за её пределами. `make format` по-прежнему форматирует оригинальное рабочее дерево.
+
+Для будущего CI точка входа — `scripts/verify.sh` после подготовки зависимостей. Сценарий настройки поддерживает `--no-hook` для окружений, где активация hook не требуется. Интеграционные проверки PostgreSQL, сценарии Playwright, валидация OpenAPI и GitHub Actions запланированы отдельно. [Матрица приёмки](specs/08-acceptance-criteria.md)
 
 ## Сохранение данных при перезапуске
 

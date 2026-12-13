@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -eu
+
+export GIT_OPTIONAL_LOCKS=0
+cd -- "$(git rev-parse --show-toplevel)"
+
+fail() {
+  printf 'pre-commit: %s\n' "$*" >&2
+  exit 1
+}
+
+git diff --cached --check || fail "staged diff contains whitespace errors or could not be read."
+
+# These inputs can change the checks independently of the files in the index.
+scope=(
+  backend frontend scripts .githooks Makefile .gitignore go.work go.work.sum
+)
+artifacts=(
+  ':(exclude)frontend/node_modules' ':(exclude)frontend/dist'
+  ':(exclude)frontend/coverage'
+)
+if [[ -f backend/server && ! -L backend/server ]]; then
+  artifacts+=(':(exclude,top,literal)backend/server')
+fi
+
+status=0
+git diff --no-ext-diff --quiet -- "${scope[@]}" || status=$?
+if [[ "$status" == 1 ]]; then
+  git diff --no-ext-diff --name-status -- "${scope[@]}" >&2
+  fail "checked files differ from the index. Review the diff and stage the intended versions."
+elif [[ "$status" != 0 ]]; then
+  fail "cannot compare the working tree with the index (exit $status)."
+fi
+
+# Save NUL-delimited output so Git failures cannot be hidden by process substitution.
+listing=$(mktemp "${TMPDIR:-/tmp}/finance-index.XXXXXXXX")
+trap 'rm -f -- "$listing"' EXIT
+git ls-files -v -z -- "${scope[@]}" > "$listing" || fail "cannot inspect index flags."
+while IFS= read -r -d '' entry; do
+  case "${entry:0:1}" in
+    S|[a-z])
+      printf 'pre-commit: index flag on %q\n' "${entry:2}" >&2
+      fail "review assume-unchanged or skip-worktree on the listed path."
+      ;;
+  esac
+done < "$listing"
+
+# Without --exclude-standard Git lists both ignored and non-ignored untracked paths.
+git ls-files --others -z -- "${scope[@]}" "${artifacts[@]}" > "$listing" ||
+  fail "cannot list untracked inputs."
+if [[ -s "$listing" ]]; then
+  while IFS= read -r -d '' path; do
+    printf 'pre-commit: untracked input %q\n' "$path" >&2
+  done < "$listing"
+  fail "review listed inputs. Standalone local inputs can be moved outside the checked paths."
+fi
+
+./scripts/verify.sh || fail "verification failed. Review the diagnostics above."

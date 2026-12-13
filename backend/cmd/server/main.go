@@ -44,7 +44,11 @@ func healthy() bool {
 	if err != nil {
 		return false
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			slog.Warn("could not close healthcheck response body")
+		}
+	}()
 	return response.StatusCode == http.StatusOK
 }
 

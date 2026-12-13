@@ -25,15 +25,25 @@ afterEach(() => {
 
 it('shows loading and then the backend version from the same-origin request', async () => {
   let respond!: (response: Response) => void
-  fetchMock.mockReturnValue(new Promise((resolve) => { respond = resolve }))
+  fetchMock.mockReturnValue(
+    new Promise((resolve) => {
+      respond = resolve
+    }),
+  )
   await act(async () => root.render(<App />))
   expect(container.querySelector('h1')?.textContent).toBe('Personal Finance Manager')
   expect(container.textContent).toContain('Версия интерфейса 1.0.0')
-  expect(container.querySelector('[role="status"]')?.textContent).toContain('Проверяем доступность сервера')
-  expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/health', { signal: expect.any(AbortSignal) })
+  expect(container.querySelector('[role="status"]')?.textContent).toContain(
+    'Проверяем доступность сервера',
+  )
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/health', {
+    signal: expect.any(AbortSignal),
+  })
 
   await act(async () => respond(Response.json({ status: 'ready', version: 'v1-test' })))
-  expect(container.querySelector('[role="status"]')?.textContent).toContain('Сервер готов. Версия v1-test')
+  expect(container.querySelector('[role="status"]')?.textContent).toContain(
+    'Сервер готов. Версия v1-test',
+  )
 })
 
 it.each([
@@ -43,6 +53,7 @@ it.each([
 ])('shows a safe error for %s', async (_name, request) => {
   fetchMock.mockImplementation(request)
   await act(async () => root.render(<App />))
-  expect(container.querySelector('[role="alert"]')?.textContent)
-    .toBe('Сервер недоступен. Обновите страницу для повторной проверки.')
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    'Сервер недоступен. Обновите страницу для повторной проверки.',
+  )
 })
