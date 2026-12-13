@@ -1,0 +1,195 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install checked release binaries
+        shell: bash
+        run: |
+          tools_dir="$(mktemp -d "$RUNNER_TEMP/finance-ci-tools.XXXXXXXX")"
+          cd "$tools_dir"
+
+          archive=golangci-lint-2.16.0-linux-amd64.tar.gz
+          curl --fail --silent --show-error --location --max-time 120 --output "$archive" \
+            "https://github.com/golangci/golangci-lint/releases/download/v2.16.0/$archive"
+          printf '%s  %s\n' '9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758' "$archive" |
+            sha256sum --check
+          tar -xzf "$archive"
+          install -m 755 golangci-lint-2.16.0-linux-amd64/golangci-lint "$tools_dir/golangci-lint"
+
+          curl --fail --silent --show-error --location --max-time 120 --output redocly \
+            'https://github.com/Redocly/redocly-cli/releases/download/%40redocly/cli%402.91.0/redocly-linux-x64'
+          printf '%s  %s\n' '5283938f1d5facaa40ba90e293af0fd040f7fb84aecce8d36f680830c34697b1' redocly |
+            sha256sum --check
+          chmod 755 redocly
+
+          go version
+          node --version
+          npm --version
+          "$tools_dir/golangci-lint" version
+          "$tools_dir/redocly" --version
+          printf '%s\n' "$tools_dir" >> "$GITHUB_PATH"
+      - name: Prepare project dependencies without Git hooks
+        run: ./scripts/setup-dev.sh --no-hook
+      - name: Verify the project
+        run: make verify
+      - name: Lint OpenAPI
+        run: redocly lint --extends minimal --format github-actions specs/04-api.yaml
+
+  compose-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: finance-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+      SMOKE_PORT: '8080'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check prerequisites and isolate the PostgreSQL volume
+        id: prepare
+        shell: bash
+        run: |
+          uname -sm
+          test "$(uname -m)" = x86_64
+          docker version
+          docker compose version
+
+          SMOKE_VOLUME="$COMPOSE_PROJECT_NAME-postgres"
+          existing_volumes="$(docker volume ls --format '{{.Name}}')"
+          if grep -Fxq -- "$SMOKE_VOLUME" <<< "$existing_volumes"; then
+            echo "::error::Smoke volume already exists: $SMOKE_VOLUME"
+            exit 1
+          fi
+          existing_containers="$(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")"
+          existing_networks="$(docker network ls -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")"
+          if [[ -n "$existing_containers" || -n "$existing_networks" ]]; then
+            echo "::error::Smoke project already has Docker resources: $COMPOSE_PROJECT_NAME"
+            exit 1
+          fi
+          if timeout 3 bash -c 'echo > "/dev/tcp/127.0.0.1/$SMOKE_PORT"' 2>/dev/null; then
+            echo "::error::Smoke port is already in use: $SMOKE_PORT"
+            exit 1
+          fi
+
+          smoke_dir="$(mktemp -d "$RUNNER_TEMP/finance-smoke.XXXXXXXX")"
+          override="$smoke_dir/compose.ci.yaml"
+          printf 'volumes:\n  postgres-data:\n    name: %s\n' "$SMOKE_VOLUME" > "$override"
+          export COMPOSE_FILE="$GITHUB_WORKSPACE/compose.yaml:$override"
+
+          docker compose config --quiet
+          docker compose config --format json |
+            jq -e --arg volume "$SMOKE_VOLUME" --arg project "$COMPOSE_PROJECT_NAME" '
+              .name == $project and
+              .volumes["postgres-data"].name == $volume and
+              .services.backend.pull_policy == "build" and
+              .services.frontend.pull_policy == "build"
+            '
+          printf 'COMPOSE_FILE=%s\nSMOKE_VOLUME=%s\nSMOKE_DIR=%s\n' \
+            "$COMPOSE_FILE" "$SMOKE_VOLUME" "$smoke_dir" >> "$GITHUB_ENV"
+      - name: Start the application
+        shell: bash
+        run: timeout --kill-after=15s 12m docker compose up -d
+      - name: Check container readiness and public HTTP contract
+        shell: bash
+        run: |
+          export SMOKE_URL="http://127.0.0.1:$SMOKE_PORT"
+          if ! timeout --kill-after=5s 120s bash -euo pipefail -c '
+            until [[ "$(curl --silent --max-time 3 -o /dev/null -w "%{http_code}" "$SMOKE_URL/api/health")" == 200 ]]; do
+              sleep 2
+            done
+          '; then
+            echo '::error::Timed out waiting for the application health endpoint'
+            exit 1
+          fi
+
+          docker compose ps
+          for service in db backend frontend; do
+            container="$(docker compose ps -q "$service")"
+            if [[ -z "$container" || "$(docker inspect --format '{{.State.Status}}' "$container")" != running ]]; then
+              echo "::error::Service is not running: $service"
+              exit 1
+            fi
+            if [[ "$service" != frontend && "$(docker inspect --format '{{.State.Health.Status}}' "$container")" != healthy ]]; then
+              echo "::error::Service is not healthy: $service"
+              exit 1
+            fi
+          done
+
+          timeout 10s docker compose exec -T db pg_isready -h 127.0.0.1 -U finance -d finance
+          result="$(timeout 10s docker compose exec -T db sh -ec '
+            PGPASSWORD="$POSTGRES_PASSWORD" psql -X -h 127.0.0.1 -U "$POSTGRES_USER" \
+              -d "$POSTGRES_DB" -At -v ON_ERROR_STOP=1 -c "SELECT 1"
+          ')"
+          if [[ "$result" != 1 ]]; then
+            echo '::error::PostgreSQL SELECT 1 returned an unexpected result'
+            exit 1
+          fi
+          echo 'PostgreSQL SELECT 1 returned 1'
+
+          frontend_code="$(curl --silent --show-error --max-time 5 -o "$SMOKE_DIR/frontend.html" -w '%{http_code}' "$SMOKE_URL/")"
+          if [[ "$frontend_code" != 200 ]] || ! grep -Fq '<title>Personal Finance Manager</title>' "$SMOKE_DIR/frontend.html"; then
+            echo "::error::Unexpected frontend response (HTTP $frontend_code)"
+            exit 1
+          fi
+          health_code="$(curl --silent --show-error --max-time 5 -o "$SMOKE_DIR/health.json" -w '%{http_code}' "$SMOKE_URL/api/health")"
+          if [[ "$health_code" != 200 ]] || ! jq -se '. == [{"status":"ready","version":"v1"}]' "$SMOKE_DIR/health.json" >/dev/null; then
+            echo "::error::Unexpected health response (HTTP $health_code)"
+            cat "$SMOKE_DIR/health.json"
+            exit 1
+          fi
+          echo 'Frontend and health returned HTTP 200 with the expected content'
+      - name: Show Compose diagnostics
+        if: ${{ failure() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        run: |
+          timeout 15s docker compose ps -a || true
+          timeout 20s docker compose logs --no-color --tail=100 || true
+      - name: Clean up this smoke project
+        if: ${{ always() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        run: |
+          status=0
+          timeout --kill-after=10s 60s docker compose down --remove-orphans || status=$?
+
+          existing_volumes="$(docker volume ls --format '{{.Name}}')"
+          if grep -Fxq -- "$SMOKE_VOLUME" <<< "$existing_volumes"; then
+            case "$SMOKE_VOLUME" in
+              finance-smoke-*-postgres) ;;
+              *) echo "::error::Refusing to remove unexpected volume: $SMOKE_VOLUME"; exit 1 ;;
+            esac
+            docker volume inspect "$SMOKE_VOLUME" |
+              jq -e --arg project "$COMPOSE_PROJECT_NAME" '
+                length == 1 and
+                .[0].Labels["com.docker.compose.project"] == $project and
+                .[0].Labels["com.docker.compose.volume"] == "postgres-data"
+              ' >/dev/null
+            timeout 15s docker volume rm "$SMOKE_VOLUME" || status=$?
+          fi
+          exit "$status"

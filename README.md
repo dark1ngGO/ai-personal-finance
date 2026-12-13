@@ -129,7 +129,7 @@ Hook проверяет пробельные ошибки всего staged diff
 
 Vitest ищет unit-тесты в `frontend/src/`. Режимы `make test`, `make lint` и `make verify` запускают frontend-проверки из временной копии без `dist/` и `coverage/`. Проверки используют установленные `node_modules` и могут записывать штатные кэши. Временная копия ограничивает обычное разрешение относительных путей. Абсолютные пути, символические ссылки, внешние конфигурации и переменные окружения могут давать доступ к файлам за её пределами. `make format` по-прежнему форматирует оригинальное рабочее дерево.
 
-Для будущего CI точка входа — `scripts/verify.sh` после подготовки зависимостей. Сценарий настройки поддерживает `--no-hook` для окружений, где активация hook не требуется. Интеграционные проверки PostgreSQL, сценарии Playwright, валидация OpenAPI и GitHub Actions запланированы отдельно. [Матрица приёмки](specs/08-acceptance-criteria.md)
+GitHub Actions запускает CI при push в `main`, pull request в `main` и вручную через **Actions → CI → Run workflow** после появления workflow в ветке по умолчанию. Job `verify` использует `scripts/setup-dev.sh --no-hook` и `make verify`, затем проверяет OpenAPI через Redocly. Job `compose-smoke` запускает каркас на Linux AMD64 с временным томом и проверяет PostgreSQL, главную страницу и `/api/health`. Миграции, seed, Swagger и сценарии Playwright остаются отдельными этапами. [Матрица приёмки](specs/08-acceptance-criteria.md)
 
 ## Сохранение данных при перезапуске
 
