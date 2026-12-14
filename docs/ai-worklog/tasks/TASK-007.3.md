@@ -89,3 +89,49 @@ CI реализует части NFR-TEST-001, NFR-AGENT-001/002 и AC-PROCESS-0
 3. **pull_request в main.** В согласованном отдельном временном PR внести контролируемое нарушение, например неподдерживаемый ESLint-код. Подтвердить ожидаемый отказ verify и исходную диагностику, а также самостоятельное выполнение compose-smoke. Затем устранить нарушение в той же ветке, чтобы новое событие pull_request подтвердило положительный сценарий с обеими зелёными jobs. Зафиксировать ссылки, SHA, результаты и очистку smoke в обоих прогонах.
 
 Фактические результаты публикации и проверок событий остаются NOT VERIFIED. В рамках PROMPT-039 обновлён только этот журнал. Workflow и README сохранены.
+
+## Фактическое исполнение CI и закрытие TASK-007.3
+
+Источники — EXP-037 по PROMPT-040, окончательное независимое ревью по PROMPT-041 и решение руководителя в PROMPT-042. Запрос автору: предоставить оригиналы PROMPT-040–042, если они хранятся отдельно от переданных материалов. Полная длительность работы, стоимость и точный идентификатор модели остаются неизвестными.
+
+Коммит реализации — `9bb05b256db6f53da8edf221ece83b9564fba9b4`, `ci: add GitHub Actions verification and Compose smoke tests`. Автоматический и ручной запуски выполнены для этого SHA.
+
+| Запуск | Событие | Итог workflow | verify | compose-smoke | Результат проверки |
+|---|---|---|---|---|---|
+| [49119728011](https://github.com/dark1ngGO/ai-personal-finance/actions/runs/49119728011) | push | success | success, 70 с | success, 62 с | PASS |
+| [49120323201](https://github.com/dark1ngGO/ai-personal-finance/actions/runs/49120323201), EXP-036 | workflow_dispatch | success | success, 32 с | success, 52 с | PASS |
+| [49120850542](https://github.com/dark1ngGO/ai-personal-finance/actions/runs/49120850542), EXP-037-A | pull_request | ожидаемый failure | failure, 33 с | success, 54 с | PASS |
+| [49121008730](https://github.com/dark1ngGO/ai-personal-finance/actions/runs/49121008730), EXP-037-B | pull_request | success | success, 31 с | success, 58 с | PASS |
+
+### EXP-037 — разработчик
+
+[Черновой PR №1](https://github.com/dark1ngGO/ai-personal-finance/pull/1) создан из отдельного временного клона. В A добавлена неиспользуемая константа `ciExperimentUnused` в `frontend/src/api/health.ts`. Коммит ветки — `5f8f2f044a464d0b40c860580a6c0ecf29e6a37f`. Обе jobs проверили checkout merge SHA `71a2ed1f9a9da1c3592c7d17694ee242cf1a554a`.
+
+В A ESLint указал `frontend/src/api/health.ts:23:7` и `@typescript-eslint/no-unused-vars` для `ciExperimentUnused`. `npm run lint` завершился с кодом 1, `make verify` — с кодом 2. Единственный failed step — **Verify the project**. Redocly штатно пропущен после отказа. Независимая job `compose-smoke` успешно завершила сборку, запуск, проверки и очистку ресурсов. Нарушение внесено намеренно как условие эксперимента.
+
+В B второй коммит удалил только тестовую строку. Коммит ветки — `446145078106b35ed67c1fdb0d98aa5259dc146c`, checkout merge SHA обеих jobs — `26dd464c91a73c7a395b33d771c1f4765899097b`. Итоговое дерево ветки совпало с деревом коммита реализации `e41a8195e713d1cfc7390ac9a12ec5244b1f6bdc`. PR закрыт без слияния, удалённая экспериментальная ветка отсутствует. Удалённый main и основной локальный репозиторий сохранились.
+
+Первичные локальные доказательства EXP-037 находятся в `/private/tmp/finance-exp037.ykbyWC`. Это временный каталог. Ссылки на запуски и PR приведены выше.
+
+### Окончательное независимое ревью
+
+По переданному руководителем результату PROMPT-041 итог — **APPROVED**, обязательных замечаний **0**, проверок со статусом NOT VERIFIED в пределах TASK-007.3 **0**. Независимая сверка первичных доказательств подтвердила:
+
+- GitHub-hosted Ubuntu 24.04.5 AMD64, Go 1.27.5, Node.js 24.24.0, npm 11.21.3, golangci-lint 2.16.0, Redocly CLI 2.91.0, Docker 28.0.4 и Docker Compose 2.38.2. SHA-256 обоих бинарников проверены успешно.
+- Чистый npm ci во всех четырёх запусках. На первом push — cache miss для Go и npm с успешным сохранением обоих кэшей. В ручном и обоих PR-запусках — cache hit для Go и npm.
+- В положительных jobs verify прошли четыре теста Vitest, production-сборка и Redocly. Redocly выдал ожидаемое предупреждение о localhost. Production-сборка smoke прошла также в EXP-037-A.
+- Обычный docker compose up -d прошёл без флага --build. PostgreSQL подтвердил готовность, аутентифицированный SELECT 1 вернул 1. Frontend вернул HTTP 200 и ожидаемый заголовок. Health вернул HTTP 200 и ожидаемый JSON. Контейнеры, сеть и временные тома удалены.
+- Подтверждены независимость jobs и сохранность main, спецификации, REPORT.md и основного рабочего дерева.
+
+### Матрица применимых требований
+
+| Требование / критерий | Подтверждённая часть в scope TASK-007.3 | Результат |
+|---|---|---|
+| NFR-TEST-001, AC-PROCESS-001 | Реальный GitHub Actions выполняет линтеры, тесты Go и Vitest, сборку и Redocly для текущего каркаса. | PASS |
+| NFR-AGENT-001/002, AC-AGENT-001 | Автоматический запуск, повторное использование локальной проверки, ожидаемый отказ при нарушении ESLint и восстановление после его устранения. | PASS |
+| NFR-API-001, AC-API-001 | Валидация OpenAPI и HTTP-контракт health текущего каркаса. | PASS |
+| NFR-DEPLOY-001, AC-DEPLOY-001, DEC-011 | Обычный запуск текущего Compose, readiness PostgreSQL, HTTP-проверки и очистка изолированного окружения. | PASS |
+
+Миграции и seed по DEC-004, Swagger UI, продуктовые сценарии, E2E и обновление v1 → v2 остаются за пределами этой приёмки.
+
+**Решение руководителя по PROMPT-042 — принято. TASK-007.3 — CLOSED.** TASK-007.1, TASK-007.2 и TASK-007.3 завершены. Проект готов к переходу к TASK-008.
