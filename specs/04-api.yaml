@@ -11,13 +11,14 @@ info:
     Узлы списков, формы и месячные отчёты ограничены владельцем сессии.
     Пагинация начинается с 1, страница за пределом выдачи содержит пустой items.
     Ошибки архивирования и изменения подтверждённого участника имеют код CONFLICT,
-    расхождение выписки имеет код IMPORT_CONFLICT. Login требует Origin http://localhost:8080. Защищённые GET требуют
+    расхождение выписки имеет код IMPORT_CONFLICT. Login требует настроенный публичный Origin, по умолчанию http://localhost:8080. Защищённые GET требуют
     действительной сессии. Все защищённые изменения, включая logout, требуют
-    действительной сессии, Origin http://localhost:8080 и действительного
+    действительной сессии, того же настроенного Origin и действительного
     X-CSRF-Token. При действительной сессии отсутствие или недопустимое значение
     Origin или токена дают 403 без изменения данных. Origin в Swagger UI
     автоматически передаёт браузер. Пример CSRF-токена условный, клиент передаёт полученный при входе или
     чтении текущей сессии токен. Cookies браузер отправляет с того же origin.
+    Все ответы Auth содержат Cache-Control no-store.
 servers:
 - url: http://localhost:8080
 security:
@@ -49,7 +50,19 @@ paths:
     post:
       operationId: login
       summary: Вход
-      description: Требует Origin http://localhost:8080, отсутствие или несовпадение даёт 403. Возвращает сессию и CSRF-токен.
+      description: >-
+        Требует ровно одно значение Origin, буквально совпадающее с настроенным
+        публичным origin, по умолчанию http://localhost:8080. Возвращает сессию и CSRF-токен.
+        Для корректно доставленного запроса через доверенный транспорт
+        порядок проверок следующий — размер тела (413 при превышении 8192 байт),
+        Origin (403), Content-Type (415), синтаксис JSON и Unicode (400),
+        семантика (422), допуск rate limiter и KDF (429), учётные данные (401).
+        При 8193 байтах и неверном Origin ответ 413, при 8192 байтах и неверном
+        Origin ответ 403. При допустимых размере и Origin неверный Content-Type
+        даёт 415. Отказы HTTP-парсера, недоверенный транспорт и инфраструктурные
+        ошибки находятся вне этого порядка.
+        Лимит действует и при потоковом теле. Ответы Auth имеют
+        Cache-Control no-store, включая JSON 413 от Nginx и backend.
       responses:
         '200':
           description: Успех.
@@ -63,25 +76,21 @@ paths:
                 type: string
               description: session_id с Path=/, HttpOnly, SameSite=Lax и Secure при HTTPS. При выходе удаляется.
             Cache-Control:
-              required: true
-              schema:
-                type: string
-                enum:
-                - no-store
+              "$ref": "#/components/headers/AuthNoStore"
         '400':
-          "$ref": "#/components/responses/BadRequest"
+          "$ref": "#/components/responses/AuthBadRequest"
         '500':
-          "$ref": "#/components/responses/Internal"
+          "$ref": "#/components/responses/AuthInternal"
         '403':
-          "$ref": "#/components/responses/Forbidden"
+          "$ref": "#/components/responses/AuthForbidden"
         '413':
-          "$ref": "#/components/responses/TooLarge"
+          "$ref": "#/components/responses/AuthTooLarge"
         '415':
-          "$ref": "#/components/responses/UnsupportedMedia"
+          "$ref": "#/components/responses/AuthUnsupportedMedia"
         '422':
-          "$ref": "#/components/responses/Invalid"
+          "$ref": "#/components/responses/AuthInvalid"
         '401':
-          "$ref": "#/components/responses/Unauthorized"
+          "$ref": "#/components/responses/AuthUnauthorized"
         '429':
           "$ref": "#/components/responses/RateLimited"
       security: []
@@ -98,7 +107,9 @@ paths:
     get:
       operationId: getSession
       summary: Текущая сессия
-      description: Восстанавливает вход при открытии приложения.
+      description: >-
+        Восстанавливает вход при открытии приложения. Требует действительную
+        сессию и сохраняет её абсолютный срок. Origin и CSRF не обязательны.
       responses:
         '200':
           description: Успех.
@@ -108,22 +119,22 @@ paths:
                 "$ref": "#/components/schemas/Session"
           headers:
             Cache-Control:
-              required: true
-              schema:
-                type: string
-                enum:
-                - no-store
+              "$ref": "#/components/headers/AuthNoStore"
         '400':
-          "$ref": "#/components/responses/BadRequest"
+          "$ref": "#/components/responses/AuthBadRequest"
         '500':
-          "$ref": "#/components/responses/Internal"
+          "$ref": "#/components/responses/AuthInternal"
         '401':
-          "$ref": "#/components/responses/Unauthorized"
+          "$ref": "#/components/responses/AuthUnauthorized"
   "/api/v1/auth/logout":
     post:
       operationId: logout
       summary: Выход
-      description: Отзывает текущую сессию и очищает cookie.
+      description: >-
+        Проверяет сессию, затем Origin и CSRF, отзывает текущую сессию и очищает
+        cookie. Недействительная сессия даёт 401 даже при неверном Origin. При
+        действительной сессии неверный Origin даёт 403, а при допустимом
+        Origin неверный CSRF даёт 403. На этих отказах сессия сохраняется.
       responses:
         '204':
           description: Действие выполнено.
@@ -132,14 +143,16 @@ paths:
               schema:
                 type: string
               description: session_id с Path=/, HttpOnly, SameSite=Lax и Secure при HTTPS. При выходе удаляется.
+            Cache-Control:
+              "$ref": "#/components/headers/AuthNoStore"
         '400':
-          "$ref": "#/components/responses/BadRequest"
+          "$ref": "#/components/responses/AuthBadRequest"
         '500':
-          "$ref": "#/components/responses/Internal"
+          "$ref": "#/components/responses/AuthInternal"
         '401':
-          "$ref": "#/components/responses/Unauthorized"
+          "$ref": "#/components/responses/AuthUnauthorized"
         '403':
-          "$ref": "#/components/responses/Forbidden"
+          "$ref": "#/components/responses/AuthForbidden"
       parameters:
       - name: X-CSRF-Token
         in: header
@@ -1825,7 +1838,98 @@ components:
       - page
       - page_size
       - has_more
+  headers:
+    AuthNoStore:
+      required: true
+      schema:
+        type: string
+        enum:
+        - no-store
   responses:
+    AuthBadRequest:
+      description: Синтаксически некорректный запрос, включая неверную форму UUID.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: BAD_REQUEST
+            message: Синтаксически некорректный запрос, включая неверную форму UUID.
+      headers:
+        Cache-Control:
+          "$ref": "#/components/headers/AuthNoStore"
+    AuthForbidden:
+      description: Origin или CSRF-токен отсутствует или недопустим.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: FORBIDDEN
+            message: Origin или CSRF-токен отсутствует или недопустим.
+      headers:
+        Cache-Control:
+          "$ref": "#/components/headers/AuthNoStore"
+    AuthInternal:
+      description: Внутренняя ошибка.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: INTERNAL_ERROR
+            message: Внутренняя ошибка.
+      headers:
+        Cache-Control:
+          "$ref": "#/components/headers/AuthNoStore"
+    AuthInvalid:
+      description: Корректный синтаксис запроса с недопустимым значением, сочетанием или диапазоном.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: VALIDATION_ERROR
+            message: Корректный синтаксис запроса с недопустимым значением, сочетанием или диапазоном.
+      headers:
+        Cache-Control:
+          "$ref": "#/components/headers/AuthNoStore"
+    AuthTooLarge:
+      description: Превышен размер файла или тела. Для импорта ответ Nginx и backend использует этот JSON-контракт.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: PAYLOAD_TOO_LARGE
+            message: Превышен размер файла или тела. Для импорта ответ Nginx и backend использует этот JSON-контракт.
+      headers:
+        Cache-Control:
+          "$ref": "#/components/headers/AuthNoStore"
+    AuthUnauthorized:
+      description: Сессия отсутствует или истекла, либо неверные данные входа.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: UNAUTHORIZED
+            message: Сессия отсутствует или истекла, либо неверные данные входа.
+      headers:
+        Cache-Control:
+          "$ref": "#/components/headers/AuthNoStore"
+    AuthUnsupportedMedia:
+      description: Неподдерживаемый Content-Type.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+          example:
+            code: UNSUPPORTED_MEDIA_TYPE
+            message: Неподдерживаемый Content-Type.
+      headers:
+        Cache-Control:
+          "$ref": "#/components/headers/AuthNoStore"
     BadRequest:
       description: Синтаксически некорректный запрос, включая неверную форму UUID.
       content:
@@ -1899,21 +2003,37 @@ components:
             code: VALIDATION_ERROR
             message: Корректный синтаксис запроса с недопустимым значением, сочетанием или диапазоном.
     RateLimited:
-      description: Слишком много попыток входа.
+      description: >-
+        Временный отказ в допуске к login при лимите пары нормализованный email + IP
+        или IP, заполнении с участием pending reservations, исчерпании ёмкости
+        limiter, переполнении очереди KDF или таймауте ожидания KDF.
+        Отказ не считается неуспешной проверкой учётных данных.
       content:
         application/json:
           schema:
             "$ref": "#/components/schemas/Error"
           example:
             code: RATE_LIMITED
-            message: Слишком много попыток входа.
+            message: Вход временно недоступен. Повторите попытку после указанного интервала.
       headers:
+        Cache-Control:
+          "$ref": "#/components/headers/AuthNoStore"
         Retry-After:
           required: true
           schema:
             type: integer
             minimum: 1
-          description: Секунды до следующей попытки.
+          description: >-
+            Целое число секунд до повторной проверки допуска. Для ключа,
+            заполненного завершёнными неудачами, максимум из 1 и остатка
+            до истечения самой старой отметки 15-минутного окна, округлённого
+            вверх до секунд. При заполнении с участием pending значение 1.
+            При отсутствии ёмкости для нового ключа интервал равен 1.
+            Limiter проверяет оба ключа и берёт максимум интервалов всех
+            одновременно выявленных блокирующих условий.
+            KDF проверяется после успешного допуска limiter. При переполнении
+            очереди KDF или таймауте ожидания интервал равен 1.
+            Истечение интервала не гарантирует допуск.
     Internal:
       description: Внутренняя ошибка.
       content:
