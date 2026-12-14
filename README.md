@@ -29,24 +29,26 @@ Personal Finance Manager — учебное приложение для учёт
 
 ## Требования к окружению
 
-Для запланированного локального запуска нужны Docker и Docker Compose. Compose будет собирать образы frontend, backend и db-init и запускать PostgreSQL. Хосту нужен свободный порт 8080 для Nginx. Минимальные версии инструментов спецификация не задаёт.
+Для локального запуска нужны Docker и Docker Compose. Compose собирает образы frontend, backend и db-init и запускать PostgreSQL. Хосту нужен свободный порт 8080 для Nginx. Минимальные версии инструментов спецификация не задаёт.
 
 ## Запуск приложения
 
-Запланированная команда из корня репозитория после реализации Compose:
+Команда запуска из корня репозитория
 
 ```sh
 docker compose up
 ```
 
-PostgreSQL должен пройти проверку готовности, db-init — успешно применить миграции и выполнить seed, затем backend — пройти собственную проверку готовности. После этого запускается frontend.
+Compose ждёт готовности PostgreSQL. Одноразовый `db-init` применяет встроенные миграции Goose, проверяет версию схемы и завершается с кодом 0. Затем стартует backend, а после его успешного healthcheck — frontend. Для запуска достаточно указанной команды. Seed запланирован в TASK-014.
 
-| Запланированный адрес | Назначение |
+При ошибке миграции во время первоначального запуска backend и frontend не стартуют. Проверьте `docker compose logs db-init`, устраните причину и повторите `docker compose up` с тем же томом.
+
+| Адрес | Назначение |
 |---|---|
 | `http://localhost:8080/` | Приложение |
-| `http://localhost:8080/swagger/` | Swagger UI |
-| `http://localhost:8080/api/v1/` | Базовый префикс REST |
-| `http://localhost:8080/api/health` | Готовность backend и подключения к PostgreSQL |
+| `http://localhost:8080/swagger/` | Swagger UI, запланировано |
+| `http://localhost:8080/api/v1/` | Базовый префикс REST, запланировано |
+| `http://localhost:8080/api/health` | Готовность backend, подключения к PostgreSQL и совместимость версии схемы |
 
 ## Демонстрационные пользователи и данные
 
@@ -129,11 +131,11 @@ Hook проверяет пробельные ошибки всего staged diff
 
 Vitest ищет unit-тесты в `frontend/src/`. Режимы `make test`, `make lint` и `make verify` запускают frontend-проверки из временной копии без `dist/` и `coverage/`. Проверки используют установленные `node_modules` и могут записывать штатные кэши. Временная копия ограничивает обычное разрешение относительных путей. Абсолютные пути, символические ссылки, внешние конфигурации и переменные окружения могут давать доступ к файлам за её пределами. `make format` по-прежнему форматирует оригинальное рабочее дерево.
 
-GitHub Actions запускает CI при push в `main`, pull request в `main` и вручную через **Actions → CI → Run workflow** после появления workflow в ветке по умолчанию. Job `verify` использует `scripts/setup-dev.sh --no-hook` и `make verify`, затем проверяет OpenAPI через Redocly. Job `compose-smoke` запускает каркас на Linux AMD64 с временным томом и проверяет PostgreSQL, главную страницу и `/api/health`. Миграции, seed, Swagger и сценарии Playwright остаются отдельными этапами. [Матрица приёмки](specs/08-acceptance-criteria.md)
+GitHub Actions запускает CI при push в `main`, pull request в `main` и вручную через **Actions → CI → Run workflow** после появления workflow в ветке по умолчанию. Job `verify` использует `scripts/setup-dev.sh --no-hook` и `make verify`, затем проверяет OpenAPI через Redocly. Job `compose-smoke` запускает приложение на Linux AMD64 с временным томом и проверяет PostgreSQL, завершение `db-init`, главную страницу и `/api/health`. Полная интеграционная проверка SQL, seed, Swagger и сценарии Playwright остаются отдельными этапами. [Матрица приёмки](specs/08-acceptance-criteria.md)
 
 ## Сохранение данных при перезапуске
 
-По плану PostgreSQL хранит данные в постоянном именованном томе. При повторном запуске с тем же томом db-init проверяет состояние миграций и маркер seed. Демоданные загружаются атомарно один раз, а пользовательские изменения и удаления сохраняются. Проверка перезапуска запланирована.
+PostgreSQL хранит данные в томе `ai-personal-finance-postgres-data`. Команды `docker compose stop` и `docker compose down` сохраняют том. При следующем `docker compose up` Goose применяет только ожидающие миграции. Пользовательские записи остаются в томе.
 
 ## Обновление между версиями
 
@@ -148,5 +150,3 @@ GitHub Actions запускает CI при push в `main`, pull request в `mai
 - [`REPORT.md`](REPORT.md) — шаблон авторского отчёта.
 - [`docs/ai-worklog/`](docs/ai-worklog/README.md) — правила журнала и записи о задачах.
 - [`docs/decisions/`](docs/decisions/README.md) — реестр утверждённых решений.
-
-Frontend, backend, Compose и AI-обвязка запланированы.

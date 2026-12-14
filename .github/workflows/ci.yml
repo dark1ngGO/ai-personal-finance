@@ -100,14 +100,27 @@ jobs:
 
           smoke_dir="$(mktemp -d "$RUNNER_TEMP/finance-smoke.XXXXXXXX")"
           override="$smoke_dir/compose.ci.yaml"
-          printf 'volumes:\n  postgres-data:\n    name: %s\n' "$SMOKE_VOLUME" > "$override"
+          printf 'volumes:\n  postgres-data:\n    name: %s\nservices:\n' "$SMOKE_VOLUME" > "$override"
+          existing_images="$(docker image ls --format '{{.Repository}}:{{.Tag}}')"
+          for service in db-init backend frontend; do
+            smoke_image="$COMPOSE_PROJECT_NAME-$service:ci"
+            if grep -Fxq -- "$smoke_image" <<< "$existing_images"; then
+              echo "::error::Smoke image already exists: $smoke_image"
+              exit 1
+            fi
+            printf '  %s:\n    image: %s\n' "$service" "$smoke_image" >> "$override"
+          done
           export COMPOSE_FILE="$GITHUB_WORKSPACE/compose.yaml:$override"
 
           docker compose config --quiet
           docker compose config --format json |
             jq -e --arg volume "$SMOKE_VOLUME" --arg project "$COMPOSE_PROJECT_NAME" '
+              . as $config |
               .name == $project and
               .volumes["postgres-data"].name == $volume and
+              (["db-init", "backend", "frontend"] | all(. as $s |
+                $config.services[$s].image == ($project + "-" + $s + ":ci"))) and
+              .services["db-init"].pull_policy == "build" and
               .services.backend.pull_policy == "build" and
               .services.frontend.pull_policy == "build"
             '
@@ -129,7 +142,12 @@ jobs:
             exit 1
           fi
 
-          docker compose ps
+          docker compose ps -a
+          init_container="$(docker compose ps -a -q db-init)"
+          if [[ -z "$init_container" || "$(docker inspect --format '{{.State.Status}}/{{.State.ExitCode}}' "$init_container")" != exited/0 ]]; then
+            echo "::error::db-init did not complete successfully"
+            exit 1
+          fi
           for service in db backend frontend; do
             container="$(docker compose ps -q "$service")"
             if [[ -z "$container" || "$(docker inspect --format '{{.State.Status}}' "$container")" != running ]]; then

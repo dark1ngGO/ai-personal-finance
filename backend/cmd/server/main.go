@@ -11,10 +11,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dark1ngGO/ai-personal-finance/backend/internal/config"
 	"github.com/dark1ngGO/ai-personal-finance/backend/internal/handler"
+	"github.com/dark1ngGO/ai-personal-finance/backend/internal/schema"
 )
 
 func main() {
@@ -68,7 +70,12 @@ func serve(ctx context.Context) error {
 		return errors.New("could not bind HTTP listener")
 	}
 	server := &http.Server{
-		Handler:           handler.Router(cfg.Version, pool.Ping),
+		Handler: handler.Router(cfg.Version, func(ctx context.Context) error {
+			_, err := schema.Check(ctx, func(ctx context.Context, query string) pgx.Row {
+				return pool.QueryRow(ctx, query)
+			})
+			return err
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
