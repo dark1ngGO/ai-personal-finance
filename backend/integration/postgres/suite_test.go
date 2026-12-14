@@ -56,6 +56,8 @@ func TestPostgres(t *testing.T) {
 	t.Run("bank_concurrency", func(t *testing.T) { testBankConcurrency(t, control) })
 	t.Run("goose_concurrency", func(t *testing.T) { testGooseConcurrency(t, control.create(t, "goose_race")) })
 	t.Run("cancel_ddl", func(t *testing.T) { testCancelDDL(t, control.create(t, "cancel_ddl")) })
+	t.Run("auth_repository", func(t *testing.T) { testAuthRepository(t, control.create(t, "auth_repository")) })
+	t.Run("auth_http", func(t *testing.T) { testAuthHTTP(t, control.create(t, "auth_http")) })
 }
 
 func loadEnvironment(t *testing.T) environment {

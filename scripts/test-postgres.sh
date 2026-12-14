@@ -303,6 +303,7 @@ jq -es '
       and any(.[]; .Action == "pass" and .Test == null)
       and (["TestPostgres", "TestPostgres/migrations", "TestPostgres/sql_invariants",
             "TestPostgres/bank_concurrency", "TestPostgres/goose_concurrency", "TestPostgres/cancel_ddl",
+            "TestPostgres/auth_repository", "TestPostgres/auth_http",
             "TestPostgres/migrations/M01_clean_up", "TestPostgres/migrations/M02_repeat_up_preserves_rows_and_history",
             "TestPostgres/migrations/M03_transactional_rollback", "TestPostgres/migrations/M04_recovery",
             "TestPostgres/migrations/M05_down_then_up", "TestPostgres/bank_concurrency/commit_first",
