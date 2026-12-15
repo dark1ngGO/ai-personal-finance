@@ -5,7 +5,6 @@ package postgres_test
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dark1ngGO/ai-personal-finance/backend/internal/handler"
+	"github.com/dark1ngGO/ai-personal-finance/backend/internal/middleware"
 	"github.com/dark1ngGO/ai-personal-finance/backend/internal/service"
 )
 
@@ -97,7 +97,7 @@ func testAuthHTTP(t *testing.T, db database) {
 		api.Session(w, sessionRequest)
 		equal(t, "raw cookie without verified context", w.Code, 401)
 		w = httptest.NewRecorder()
-		api.Session(w, sessionRequest.WithContext(handler.WithVerifiedSession(sessionRequest.Context(), session)))
+		middleware.RequireSession(auth.Sessions, http.HandlerFunc(api.Session)).ServeHTTP(w, sessionRequest)
 		equal(t, "session response status", w.Code, 200)
 		equal(t, "session caching", w.Header().Get("Cache-Control"), "no-store")
 		if w.Body.String() != string(expected)+"\n" {
@@ -105,18 +105,9 @@ func testAuthHTTP(t *testing.T, db database) {
 		}
 		equal(t, "no refreshed cookie", w.Header().Get("Set-Cookie"), "")
 
-		// The test stand passes a server context only after a successful lookup.
 		serveSession := func(request *http.Request) *httptest.ResponseRecorder {
 			testResponse := httptest.NewRecorder()
-			if presented, cookieErr := request.Cookie("session_id"); cookieErr == nil {
-				current, lookupErr := auth.Sessions.Lookup(request.Context(), presented.Value)
-				if lookupErr == nil {
-					request = request.WithContext(handler.WithVerifiedSession(request.Context(), current))
-				} else {
-					equal(t, "test stand lookup rejection", errors.Is(lookupErr, service.ErrUnauthorized), true)
-				}
-			}
-			api.Session(testResponse, request)
+			middleware.RequireSession(auth.Sessions, http.HandlerFunc(api.Session)).ServeHTTP(testResponse, request)
 			return testResponse
 		}
 		createdAt := *now
@@ -132,9 +123,32 @@ func testAuthHTTP(t *testing.T, db database) {
 		}
 		*now = createdAt
 		logout := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
-		logout = logout.WithContext(handler.WithVerifiedSession(logout.Context(), session))
+		logout.AddCookie(cookie)
+		logout.Header.Set("Origin", "http://localhost:8080")
+		logout.Header.Set("X-CSRF-Token", service.EncodeCSRF(session))
+		logoutChain := middleware.RequireSession(auth.Sessions, middleware.RequireOrigin("http://localhost:8080", middleware.RequireCSRF(http.HandlerFunc(api.Logout))))
+		for _, invalid := range []struct {
+			name, header, value string
+			status              int
+		}{
+			{"duplicate cookie", "Cookie", "session_id=" + cookie.Value, 401},
+			{"malformed second cookie", "Cookie", "session_id", 401},
+			{"duplicate origin", "Origin", "http://localhost:8080", 403},
+			{"duplicate csrf", "X-CSRF-Token", service.EncodeCSRF(session), 403},
+		} {
+			request := logout.Clone(t.Context())
+			request.Header.Add(invalid.header, invalid.value)
+			w = httptest.NewRecorder()
+			logoutChain.ServeHTTP(w, request)
+			equal(t, invalid.name+" status", w.Code, invalid.status)
+			equal(t, invalid.name+" no refresh or clear", w.Header().Get("Set-Cookie"), "")
+			unchanged, err := auth.Sessions.Lookup(t.Context(), cookie.Value)
+			check(t, invalid.name+" lookup unchanged session", err)
+			equal(t, invalid.name+" session unchanged", unchanged, session)
+		}
+		logout.Header.Set("X-CSRF-Token", service.EncodeCSRF(session))
 		w = httptest.NewRecorder()
-		api.Logout(w, logout)
+		logoutChain.ServeHTTP(w, logout)
 		equal(t, "logout status", w.Code, 204)
 		equal(t, "logout body", w.Body.Len(), 0)
 		if !strings.Contains(w.Header().Get("Set-Cookie"), "Max-Age=0") {
@@ -142,7 +156,7 @@ func testAuthHTTP(t *testing.T, db database) {
 		}
 		equal(t, "revoked cookie status", serveSession(sessionRequest).Code, 401)
 		w = httptest.NewRecorder()
-		api.Logout(w, logout)
+		logoutChain.ServeHTTP(w, logout)
 		equal(t, "repeated logout", w.Code, 401)
 		equal(t, "no successful repeated logout cookie", w.Header().Get("Set-Cookie"), "")
 		equal(t, "revoked row is absent", scalar[int](t, conn, "SELECT count(*) FROM sessions"), 0)

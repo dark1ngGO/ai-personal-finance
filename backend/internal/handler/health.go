@@ -13,7 +13,12 @@ const HealthPath = "/api/health"
 
 func Router(version string, ping func(context.Context) error) http.Handler {
 	router := chi.NewRouter()
-	router.Get(HealthPath, func(w http.ResponseWriter, r *http.Request) {
+	router.Get(HealthPath, Health(version, ping))
+	return router
+}
+
+func Health(version string, ping func(context.Context) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 
@@ -32,6 +37,5 @@ func Router(version string, ping func(context.Context) error) http.Handler {
 			Status  string `json:"status"`
 			Version string `json:"version"`
 		}{"ready", version})
-	})
-	return router
+	}
 }

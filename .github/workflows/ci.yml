@@ -65,152 +65,23 @@ jobs:
   compose-smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      COMPOSE_PROJECT_NAME: finance-smoke-${{ github.run_id }}-${{ github.run_attempt }}
-      SMOKE_PORT: '8080'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check prerequisites and isolate the PostgreSQL volume
-        id: prepare
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Check prerequisites
         shell: bash
         run: |
           uname -sm
           test "$(uname -m)" = x86_64
           docker version
           docker compose version
-
-          SMOKE_VOLUME="$COMPOSE_PROJECT_NAME-postgres"
-          existing_volumes="$(docker volume ls --format '{{.Name}}')"
-          if grep -Fxq -- "$SMOKE_VOLUME" <<< "$existing_volumes"; then
-            echo "::error::Smoke volume already exists: $SMOKE_VOLUME"
-            exit 1
-          fi
-          existing_containers="$(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")"
-          existing_networks="$(docker network ls -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")"
-          if [[ -n "$existing_containers" || -n "$existing_networks" ]]; then
-            echo "::error::Smoke project already has Docker resources: $COMPOSE_PROJECT_NAME"
-            exit 1
-          fi
-          if timeout 3 bash -c 'echo > "/dev/tcp/127.0.0.1/$SMOKE_PORT"' 2>/dev/null; then
-            echo "::error::Smoke port is already in use: $SMOKE_PORT"
-            exit 1
-          fi
-
-          smoke_dir="$(mktemp -d "$RUNNER_TEMP/finance-smoke.XXXXXXXX")"
-          override="$smoke_dir/compose.ci.yaml"
-          printf 'volumes:\n  postgres-data:\n    name: %s\nservices:\n' "$SMOKE_VOLUME" > "$override"
-          existing_images="$(docker image ls --format '{{.Repository}}:{{.Tag}}')"
-          for service in db-init backend frontend; do
-            smoke_image="$COMPOSE_PROJECT_NAME-$service:ci"
-            if grep -Fxq -- "$smoke_image" <<< "$existing_images"; then
-              echo "::error::Smoke image already exists: $smoke_image"
-              exit 1
-            fi
-            printf '  %s:\n    image: %s\n' "$service" "$smoke_image" >> "$override"
-          done
-          export COMPOSE_FILE="$GITHUB_WORKSPACE/compose.yaml:$override"
-
-          docker compose config --quiet
-          docker compose config --format json |
-            jq -e --arg volume "$SMOKE_VOLUME" --arg project "$COMPOSE_PROJECT_NAME" '
-              . as $config |
-              .name == $project and
-              .volumes["postgres-data"].name == $volume and
-              (["db-init", "backend", "frontend"] | all(. as $s |
-                $config.services[$s].image == ($project + "-" + $s + ":ci"))) and
-              .services["db-init"].pull_policy == "build" and
-              .services.backend.pull_policy == "build" and
-              .services.frontend.pull_policy == "build"
-            '
-          printf 'COMPOSE_FILE=%s\nSMOKE_VOLUME=%s\nSMOKE_DIR=%s\n' \
-            "$COMPOSE_FILE" "$SMOKE_VOLUME" "$smoke_dir" >> "$GITHUB_ENV"
-      - name: Start the application
-        shell: bash
-        run: timeout --kill-after=15s 12m docker compose up -d
-      - name: Check container readiness and public HTTP contract
-        shell: bash
-        run: |
-          export SMOKE_URL="http://127.0.0.1:$SMOKE_PORT"
-          if ! timeout --kill-after=5s 120s bash -euo pipefail -c '
-            until [[ "$(curl --silent --max-time 3 -o /dev/null -w "%{http_code}" "$SMOKE_URL/api/health")" == 200 ]]; do
-              sleep 2
-            done
-          '; then
-            echo '::error::Timed out waiting for the application health endpoint'
-            exit 1
-          fi
-
-          docker compose ps -a
-          init_container="$(docker compose ps -a -q db-init)"
-          if [[ -z "$init_container" || "$(docker inspect --format '{{.State.Status}}/{{.State.ExitCode}}' "$init_container")" != exited/0 ]]; then
-            echo "::error::db-init did not complete successfully"
-            exit 1
-          fi
-          for service in db backend frontend; do
-            container="$(docker compose ps -q "$service")"
-            if [[ -z "$container" || "$(docker inspect --format '{{.State.Status}}' "$container")" != running ]]; then
-              echo "::error::Service is not running: $service"
-              exit 1
-            fi
-            if [[ "$service" != frontend && "$(docker inspect --format '{{.State.Health.Status}}' "$container")" != healthy ]]; then
-              echo "::error::Service is not healthy: $service"
-              exit 1
-            fi
-          done
-
-          timeout 10s docker compose exec -T db pg_isready -h 127.0.0.1 -U finance -d finance
-          result="$(timeout 10s docker compose exec -T db sh -ec '
-            PGPASSWORD="$POSTGRES_PASSWORD" psql -X -h 127.0.0.1 -U "$POSTGRES_USER" \
-              -d "$POSTGRES_DB" -At -v ON_ERROR_STOP=1 -c "SELECT 1"
-          ')"
-          if [[ "$result" != 1 ]]; then
-            echo '::error::PostgreSQL SELECT 1 returned an unexpected result'
-            exit 1
-          fi
-          echo 'PostgreSQL SELECT 1 returned 1'
-
-          frontend_code="$(curl --silent --show-error --max-time 5 -o "$SMOKE_DIR/frontend.html" -w '%{http_code}' "$SMOKE_URL/")"
-          if [[ "$frontend_code" != 200 ]] || ! grep -Fq '<title>Personal Finance Manager</title>' "$SMOKE_DIR/frontend.html"; then
-            echo "::error::Unexpected frontend response (HTTP $frontend_code)"
-            exit 1
-          fi
-          health_code="$(curl --silent --show-error --max-time 5 -o "$SMOKE_DIR/health.json" -w '%{http_code}' "$SMOKE_URL/api/health")"
-          if [[ "$health_code" != 200 ]] || ! jq -se '. == [{"status":"ready","version":"v1"}]' "$SMOKE_DIR/health.json" >/dev/null; then
-            echo "::error::Unexpected health response (HTTP $health_code)"
-            cat "$SMOKE_DIR/health.json"
-            exit 1
-          fi
-          echo 'Frontend and health returned HTTP 200 with the expected content'
-      - name: Show Compose diagnostics
-        if: ${{ failure() && steps.prepare.outcome == 'success' }}
-        shell: bash
-        run: |
-          timeout 15s docker compose ps -a || true
-          timeout 20s docker compose logs --no-color --tail=100 || true
-      - name: Clean up this smoke project
-        if: ${{ always() && steps.prepare.outcome == 'success' }}
-        shell: bash
-        run: |
-          status=0
-          timeout --kill-after=10s 60s docker compose down --remove-orphans || status=$?
-
-          existing_volumes="$(docker volume ls --format '{{.Name}}')"
-          if grep -Fxq -- "$SMOKE_VOLUME" <<< "$existing_volumes"; then
-            case "$SMOKE_VOLUME" in
-              finance-smoke-*-postgres) ;;
-              *) echo "::error::Refusing to remove unexpected volume: $SMOKE_VOLUME"; exit 1 ;;
-            esac
-            docker volume inspect "$SMOKE_VOLUME" |
-              jq -e --arg project "$COMPOSE_PROJECT_NAME" '
-                length == 1 and
-                .[0].Labels["com.docker.compose.project"] == $project and
-                .[0].Labels["com.docker.compose.volume"] == "postgres-data"
-              ' >/dev/null
-            timeout 15s docker volume rm "$SMOKE_VOLUME" || status=$?
-          fi
-          exit "$status"
+      - name: Check isolated Compose startup and transport
+        run: ./scripts/test-transport.sh
 
   postgres-integration:
     runs-on: ubuntu-24.04

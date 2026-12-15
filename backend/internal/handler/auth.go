@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dark1ngGO/ai-personal-finance/backend/internal/httpresponse"
+	"github.com/dark1ngGO/ai-personal-finance/backend/internal/middleware"
 	"github.com/dark1ngGO/ai-personal-finance/backend/internal/model"
 	"github.com/dark1ngGO/ai-personal-finance/backend/internal/service"
 )
@@ -31,48 +33,10 @@ type Auth struct {
 	SecureCookie   bool
 }
 
-type verifiedSessionKey struct{}
-
-// WithVerifiedSession is for server code that has already validated the session.
-func WithVerifiedSession(ctx context.Context, session model.Session) context.Context {
-	return context.WithValue(ctx, verifiedSessionKey{}, session)
-}
-
 type sessionDTO struct {
 	Email     string    `json:"email"`
 	CSRFToken string    `json:"csrf_token"`
 	ExpiresAt time.Time `json:"expires_at"`
-}
-
-type authError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
-
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	// Once headers are committed there is no second response on write failure.
-	_ = json.NewEncoder(w).Encode(value)
-}
-
-func rejectAuth(w http.ResponseWriter, status int) {
-	var value authError
-	switch status {
-	case http.StatusBadRequest:
-		value = authError{"BAD_REQUEST", "Синтаксически некорректный запрос."}
-	case http.StatusUnauthorized:
-		value = authError{"UNAUTHORIZED", "Сессия отсутствует или истекла, либо неверные данные входа."}
-	case http.StatusRequestEntityTooLarge:
-		value = authError{"PAYLOAD_TOO_LARGE", "Превышен размер файла или тела."}
-	case http.StatusUnsupportedMediaType:
-		value = authError{"UNSUPPORTED_MEDIA_TYPE", "Неподдерживаемый Content-Type."}
-	case http.StatusUnprocessableEntity:
-		value = authError{"VALIDATION_ERROR", "Недопустимое значение поля."}
-	default:
-		value = authError{"INTERNAL_ERROR", "Внутренняя ошибка."}
-	}
-	writeJSON(w, status, value)
 }
 
 func readLogin(w http.ResponseWriter, r *http.Request) (email, password string, status int) {
@@ -134,28 +98,28 @@ func validJSONSurrogates(data []byte) bool {
 
 func (h Auth) cookie(value string, expiry time.Time) *http.Cookie {
 	return &http.Cookie{
-		Name: "session_id", Value: value, Path: "/", Expires: expiry,
+		Name: middleware.SessionCookie, Value: value, Path: "/", Expires: expiry,
 		HttpOnly: true, Secure: h.SecureCookie, SameSite: http.SameSiteLaxMode,
 	}
 }
 
 func respondSession(w http.ResponseWriter, session model.Session) {
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, sessionDTO{session.User.Email, service.EncodeCSRF(session), session.ExpiresAt.UTC()})
+	httpresponse.JSON(w, http.StatusOK, sessionDTO{session.User.Email, service.EncodeCSRF(session), session.ExpiresAt.UTC()})
 }
 
 func respondServiceError(w http.ResponseWriter, err error) {
 	if errors.Is(err, service.ErrUnauthorized) {
-		rejectAuth(w, http.StatusUnauthorized)
+		httpresponse.RejectAuth(w, http.StatusUnauthorized)
 		return
 	}
-	rejectAuth(w, http.StatusInternalServerError)
+	httpresponse.RejectAuth(w, http.StatusInternalServerError)
 }
 
 func (h Auth) Login(w http.ResponseWriter, r *http.Request) {
 	email, password, status := readLogin(w, r)
 	if status != 0 {
-		rejectAuth(w, status)
+		httpresponse.RejectAuth(w, status)
 		return
 	}
 	session, token, err := h.LoginService.Login(r.Context(), email, password)
@@ -168,18 +132,19 @@ func (h Auth) Login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Auth) Session(w http.ResponseWriter, r *http.Request) {
-	session, ok := r.Context().Value(verifiedSessionKey{}).(model.Session)
+	session, ok := middleware.Session(r.Context())
 	if !ok {
-		rejectAuth(w, http.StatusUnauthorized)
+		httpresponse.RejectAuth(w, http.StatusUnauthorized)
 		return
 	}
 	respondSession(w, session)
 }
 
 func (h Auth) Logout(w http.ResponseWriter, r *http.Request) {
-	session, ok := r.Context().Value(verifiedSessionKey{}).(model.Session)
+	w.Header().Set("Cache-Control", "no-store")
+	session, ok := middleware.Session(r.Context())
 	if !ok {
-		rejectAuth(w, http.StatusUnauthorized)
+		httpresponse.RejectAuth(w, http.StatusUnauthorized)
 		return
 	}
 	if err := h.SessionService.Logout(r.Context(), session); err != nil {

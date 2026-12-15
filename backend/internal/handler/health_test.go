@@ -36,3 +36,16 @@ func TestHealth(t *testing.T) {
 		})
 	}
 }
+
+func TestHealthRouterHasNoAuthRoutes(t *testing.T) {
+	router := Router("test", func(context.Context) error { return nil })
+	for _, route := range []struct{ method, path string }{
+		{"POST", "/api/v1/auth/login"}, {"GET", "/api/v1/auth/session"}, {"POST", "/api/v1/auth/logout"}, {"GET", "/swagger/"},
+	} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(route.method, route.path, nil))
+		if w.Code != http.StatusNotFound {
+			t.Errorf("%s %s: got %d", route.method, route.path, w.Code)
+		}
+	}
+}

@@ -31,6 +31,10 @@ services:
         condition: service_healthy
 
   backend:
+    group_add: ["65531"]
+    stop_grace_period: 15s
+    volumes:
+      - proxy-socket:/run
     image: ai-personal-finance-backend:task-007.1
     build:
       context: ./backend
@@ -42,6 +46,8 @@ services:
         condition: service_completed_successfully
 
   frontend:
+    volumes:
+      - proxy-socket:/run:ro
     image: ai-personal-finance-frontend:task-007.1
     build: ./frontend
     pull_policy: build
@@ -52,5 +58,6 @@ services:
       - "127.0.0.1:8080:80"
 
 volumes:
+  proxy-socket:
   postgres-data:
     name: ai-personal-finance-postgres-data

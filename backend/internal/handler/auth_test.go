@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dark1ngGO/ai-personal-finance/backend/internal/middleware"
 	"github.com/dark1ngGO/ai-personal-finance/backend/internal/model"
 )
 
@@ -103,9 +104,9 @@ func TestAuthVerifiedContextAndCookie(t *testing.T) {
 		}
 	}
 
-	request = request.WithContext(WithVerifiedSession(request.Context(), model.Session{}))
+	lookup := middlewareLookup{}
 	response = httptest.NewRecorder()
-	handler.Logout(response, request)
+	middleware.RequireSession(lookup, http.HandlerFunc(handler.Logout)).ServeHTTP(response, request)
 	header := response.Header().Get("Set-Cookie")
 	if response.Code != 204 || response.Body.Len() != 0 ||
 		!strings.Contains(header, "Max-Age=0") || !strings.Contains(header, "Expires=Thu, 01 Jan 1970") ||
@@ -121,7 +122,7 @@ func TestAuthVerifiedContextAndCookie(t *testing.T) {
 	for _, tc := range []struct {
 		serve http.HandlerFunc
 		req   *http.Request
-	}{{handler.Login, login}, {handler.Logout, request}} {
+	}{{handler.Login, login}, {middleware.RequireSession(lookup, http.HandlerFunc(handler.Logout)).ServeHTTP, request}} {
 		response = httptest.NewRecorder()
 		tc.serve(response, tc.req)
 		if response.Code != 500 || !strings.Contains(response.Body.String(), "INTERNAL_ERROR") ||
@@ -216,4 +217,10 @@ func TestLoginPreservesJSONUnicode(t *testing.T) {
 			}
 		})
 	}
+}
+
+type middlewareLookup struct{}
+
+func (middlewareLookup) Lookup(context.Context, string) (model.Session, error) {
+	return model.Session{}, nil
 }
